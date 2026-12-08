@@ -6,6 +6,8 @@ from penpot_mcp.services.changes import (
     apply_changes,
     build_text_content,
     change_mod_obj,
+    font_variant_id,
+    resolve_font,
     set_op,
 )
 
@@ -34,9 +36,11 @@ async def set_text_content(
         fill_color: Optional text color override (hex).
         text_align: Optional text alignment override ("left", "center", "right", "justify").
     """
+    font_id, font_family = await resolve_font(file_id, font_family or "sourcesanspro")
     content = build_text_content(
         text=text,
-        font_family=font_family or "sourcesanspro",
+        font_id=font_id,
+        font_family=font_family,
         font_size=str(font_size or 16),
         font_weight=font_weight or "400",
         fill_color=fill_color or "#000000",
@@ -56,31 +60,16 @@ async def set_font(
 ) -> dict:
     """Change the font family of a text shape.
 
-    Note: This rebuilds the text content. For complex text with multiple
-    styles, use set_text_content instead.
-
     Args:
         file_id: The file UUID.
         page_id: The page UUID.
         shape_id: The text shape UUID.
         font_family: Font family name (e.g., "sourcesanspro", "roboto").
     """
-    # We need to get the existing text first
-    from penpot_mcp.tools.shapes import get_shape_details
-    shape = await get_shape_details(file_id, page_id, shape_id)
-    if "error" in shape:
-        return shape
-
-    existing_text = _extract_first_text(shape.get("content", {}))
-
-    content = build_text_content(
-        text=existing_text or "Text",
-        font_family=font_family,
-    )
-    ops = [set_op("content", content)]
-    change = change_mod_obj(page_id, shape_id, ops)
-    await apply_changes(file_id, [change])
-    return {"shape_id": shape_id, "font_family": font_family}
+    font_id, family = await resolve_font(file_id, font_family)
+    attrs = {"font-id": font_id, "font-family": family}
+    error = await _set_text_attrs(file_id, page_id, shape_id, attrs)
+    return error or {"shape_id": shape_id, "font_family": font_family}
 
 
 async def set_font_size(
@@ -97,21 +86,9 @@ async def set_font_size(
         shape_id: The text shape UUID.
         font_size: Font size in pixels.
     """
-    from penpot_mcp.tools.shapes import get_shape_details
-    shape = await get_shape_details(file_id, page_id, shape_id)
-    if "error" in shape:
-        return shape
-
-    existing_text = _extract_first_text(shape.get("content", {}))
-
-    content = build_text_content(
-        text=existing_text or "Text",
-        font_size=str(font_size),
-    )
-    ops = [set_op("content", content)]
-    change = change_mod_obj(page_id, shape_id, ops)
-    await apply_changes(file_id, [change])
-    return {"shape_id": shape_id, "font_size": font_size}
+    attrs = {"font-size": str(font_size)}
+    error = await _set_text_attrs(file_id, page_id, shape_id, attrs)
+    return error or {"shape_id": shape_id, "font_size": font_size}
 
 
 async def set_text_align(
@@ -128,21 +105,8 @@ async def set_text_align(
         shape_id: The text shape UUID.
         align: Text alignment — "left", "center", "right", or "justify".
     """
-    from penpot_mcp.tools.shapes import get_shape_details
-    shape = await get_shape_details(file_id, page_id, shape_id)
-    if "error" in shape:
-        return shape
-
-    existing_text = _extract_first_text(shape.get("content", {}))
-
-    content = build_text_content(
-        text=existing_text or "Text",
-        text_align=align,
-    )
-    ops = [set_op("content", content)]
-    change = change_mod_obj(page_id, shape_id, ops)
-    await apply_changes(file_id, [change])
-    return {"shape_id": shape_id, "text_align": align}
+    error = await _set_text_attrs(file_id, page_id, shape_id, {"text-align": align})
+    return error or {"shape_id": shape_id, "text_align": align}
 
 
 async def set_text_style(
@@ -163,26 +127,16 @@ async def set_text_style(
         font_style: Font style — "normal" or "italic" (optional).
         text_decoration: Text decoration — "none", "underline", "line-through" (optional).
     """
-    from penpot_mcp.tools.shapes import get_shape_details
-    shape = await get_shape_details(file_id, page_id, shape_id)
-    if "error" in shape:
-        return shape
-
-    existing_text = _extract_first_text(shape.get("content", {}))
-
-    kwargs: dict = {"text": existing_text or "Text"}
+    attrs: dict = {}
     if font_weight:
-        kwargs["font_weight"] = font_weight
+        attrs["font-weight"] = font_weight
     if font_style:
-        kwargs["font_style"] = font_style
+        attrs["font-style"] = font_style
     if text_decoration:
-        kwargs["text_decoration"] = text_decoration
+        attrs["text-decoration"] = text_decoration
 
-    content = build_text_content(**kwargs)
-    ops = [set_op("content", content)]
-    change = change_mod_obj(page_id, shape_id, ops)
-    await apply_changes(file_id, [change])
-    return {
+    error = await _set_text_attrs(file_id, page_id, shape_id, attrs)
+    return error or {
         "shape_id": shape_id,
         "font_weight": font_weight,
         "font_style": font_style,
@@ -190,15 +144,30 @@ async def set_text_style(
     }
 
 
-def _extract_first_text(content: dict | None) -> str | None:
-    """Extract plain text from the first paragraph of a Penpot text content structure."""
-    if not content or not isinstance(content, dict):
-        return None
-    for child in content.get("children", []):
-        if isinstance(child, dict):
-            for pset in child.get("children", []):
-                if isinstance(pset, dict):
-                    for para in pset.get("children", []):
-                        if isinstance(para, dict) and "text" in para:
-                            return para["text"]
+async def _set_text_attrs(
+    file_id: str, page_id: str, shape_id: str, attrs: dict
+) -> dict | None:
+    """Set attrs on every paragraph and text run of a text shape."""
+    from penpot_mcp.tools.shapes import get_shape_details
+    shape = await get_shape_details(file_id, page_id, shape_id)
+    if "error" in shape:
+        return shape
+    content = shape.get("content")
+    if not content:
+        return {"error": f"Shape {shape_id} has no text content"}
+
+    for paragraph_set in content.get("children") or []:
+        for paragraph in paragraph_set["children"]:
+            for node in (paragraph, *paragraph["children"]):
+                node.update(attrs)
+                if "font-id" in node:
+                    node["font-variant-id"] = font_variant_id(
+                        node["font-id"],
+                        node.get("font-weight", "400"),
+                        node.get("font-style", "normal"),
+                    )
+    # Penpot draws a text from its cached position-data until that is cleared.
+    ops = [set_op("content", content), set_op("position-data", None)]
+    change = change_mod_obj(page_id, shape_id, ops)
+    await apply_changes(file_id, [change])
     return None
