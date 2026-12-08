@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from penpot_mcp.services.api import api
@@ -329,6 +330,23 @@ async def create_text(
     return {"id": shape_id, "name": obj["name"], "type": "text"}
 
 
+def _cubic_extrema(p0: float, p1: float, p2: float, p3: float) -> list[float]:
+    """Interior extrema of one axis of a cubic Bezier."""
+    a = p3 - 3 * p2 + 3 * p1 - p0
+    b = 2 * (p2 - 2 * p1 + p0)
+    c = p1 - p0
+    discriminant = b * b - 4 * a * c
+    if discriminant < 0:
+        return []
+    q = -(b + math.copysign(math.sqrt(discriminant), b)) / 2
+    roots = [n / d for n, d in ((q, a), (c, q)) if d]
+    return [
+        (1 - t) ** 3 * p0 + 3 * (1 - t) ** 2 * t * p1 + 3 * (1 - t) * t**2 * p2 + t**3 * p3
+        for t in roots
+        if 0 < t < 1
+    ]
+
+
 async def create_path(
     file_id: str,
     page_id: str,
@@ -360,6 +378,10 @@ async def create_path(
     # Calculate bounding box from segments
     xs = [s["x"] for s in segments if "x" in s]
     ys = [s["y"] for s in segments if "y" in s]
+    for prev, seg in zip(segments, segments[1:]):
+        if str(seg.get("command")).upper() == "C" and "x" in prev:
+            xs += _cubic_extrema(prev["x"], seg.get("c1x", seg["x"]), seg.get("c2x", seg["x"]), seg["x"])
+            ys += _cubic_extrema(prev["y"], seg.get("c1y", seg["y"]), seg.get("c2y", seg["y"]), seg["y"])
     min_x = min(xs) if xs else 0
     min_y = min(ys) if ys else 0
     max_x = max(xs) if xs else 100
