@@ -104,6 +104,28 @@ def build_stroke(
     }
 
 
+def font_variant_id(font_id: str, font_weight: str, font_style: str) -> str:
+    """Build the font-variant-id Penpot gives a weight and style of a font."""
+    if font_id.startswith("custom-"):
+        return f"{font_style}-{font_weight}"
+    names = {"400": ""}
+    if font_id == "sourcesanspro":
+        names |= {"700": "bold", "900": "black"}
+    italic = "italic" if font_style == "italic" else ""
+    return names.get(font_weight, font_weight) + italic or "regular"
+
+
+async def resolve_font(file_id: str, font_family: str) -> tuple[str, str]:
+    """Resolve a family name to the font-id and font-family Penpot stores."""
+    slug = "-".join(font_family.lower().split())
+    if slug.replace("-", "") == "sourcesanspro":
+        return "sourcesanspro", "sourcesanspro"
+    for variant in await api.command("get-font-variants", {"file-id": file_id}):
+        if variant["font-family"].lower() == font_family.lower():
+            return f"custom-{variant['font-id']}", variant["font-family"]
+    return f"gfont-{slug}", font_family
+
+
 def build_text_content(
     text: str,
     font_family: str = "sourcesanspro",
@@ -116,6 +138,7 @@ def build_text_content(
     line_height: float = 1.2,
     letter_spacing: float = 0,
     text_decoration: str = "none",
+    font_id: str = "sourcesanspro",
 ) -> dict:
     """Build text content structure for text shapes."""
     return {
@@ -126,6 +149,9 @@ def build_text_content(
                 "children": [
                     {
                         "type": "paragraph",
+                        "text-align": text_align,
+                        "line-height": line_height,
+                        "letter-spacing": str(letter_spacing),
                         "children": [
                             {
                                 "text": text,
@@ -136,6 +162,10 @@ def build_text_content(
                                     }
                                 ],
                                 "font-size": font_size,
+                                "font-id": font_id,
+                                "font-variant-id": font_variant_id(
+                                    font_id, font_weight, font_style
+                                ),
                                 "font-family": font_family,
                                 "font-weight": font_weight,
                                 "font-style": font_style,

@@ -668,7 +668,7 @@ Create a text shape on a page.
 | `width` | float | No | — | Text box width (auto if omitted). |
 | `height` | float | No | — | Text box height (auto if omitted). |
 | `name` | string | No | — | Shape name (defaults to text content). |
-| `font_family` | string | No | "sourcesanspro" | Font family. |
+| `font_family` | string | No | "sourcesanspro" | Font family: the builtin "sourcesanspro", a Google font such as "Roboto Mono", or a team custom font. |
 | `font_size` | integer | No | 16 | Font size in pixels. |
 | `font_weight` | string | No | "400" | Weight: "400"=normal, "700"=bold. |
 | `font_style` | string | No | "normal" | Style: "normal" or "italic". |

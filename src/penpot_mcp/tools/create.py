@@ -15,6 +15,7 @@ from penpot_mcp.services.changes import (
     change_add_obj,
     change_add_page,
     new_uuid,
+    resolve_font,
 )
 
 
@@ -296,8 +297,10 @@ async def create_text(
     shape_id = new_uuid()
     geom = build_shape_geometry(x, y, width, height)
 
+    font_id, font_family = await resolve_font(file_id, font_family)
     content = build_text_content(
         text=text,
+        font_id=font_id,
         font_family=font_family,
         font_size=str(font_size),
         font_weight=font_weight,
